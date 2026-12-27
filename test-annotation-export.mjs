@@ -390,7 +390,7 @@ for (const timestamp of [false,true]) {
   assert(args.indexOf('-t')>inputs[1]+1,'-t must not limit the PNG input');
   assert.equal(args[args.indexOf('-t')+1],'1.500000');
   assert.deepEqual(args.flatMap((value,index)=>value==='-map'?[args[index+1]]:[]),['[ppt]','0:a:0?']);
-  assert.match(graph,/\[withscale\]format=yuv420p,fps=24:.*\[ppt\]$/);
+  assert.match(graph,/\[withscale\]format=yuv420p,tpad=stop_mode=clone:stop=2,fps=24:.*\[ppt\]$/);
   assert.match(graph,/\[1:v:0\]format=rgba\[bar\]/);
   assert.match(graph,/\[withtime\]\[bar\]overlay=/);
   assert.match(graph,/eof_action=repeat:repeatlast=1/);
@@ -414,7 +414,7 @@ for (const timestamp of [false,true]) {
   await h.context.exportVideo();
   const args=h.calls.exports[0];
   assert(!args.includes('-filter_complex'));
-  assert.equal(args[args.indexOf('-vf')+1],'crop=320:240:100:120:exact=1,setsar=1,format=yuv420p,fps=24:start_time=0:round=near');
+  assert.equal(args[args.indexOf('-vf')+1],'crop=320:240:100:120:exact=1,setsar=1,format=yuv420p,tpad=stop_mode=clone:stop=2,fps=24:start_time=0:round=near');
   assert.doesNotMatch(h.$('download').download,/_time|_scale/);
 }
 
@@ -692,7 +692,7 @@ console.log('Large result preview, annotation-free crops, shared overlay geometr
 
 // The nine-second 1 fps case needs a standard presentation cadence with no
 // B-frame reordering, including when the user imports a previous MP4 export.
-for (const [fps,enabled,expect] of [[1,true,30],[2,true,30],[3,true,30],[1,false,0],[30,true,0],[24,true,0],[12,true,24]]) {
+for (const [fps,enabled,expect] of [[1,true,30],[2,true,30],[3,true,30],[4,true,24],[1,false,0],[30,true,0],[24,true,0],[12,true,24]]) {
   const h=harness(), item=await h.choose('mp4');
   Object.assign(item.meta,{duration:9,fps,audio:false});
   item.timeOverlay.enabled=false;item.start=0;item.end=9;
@@ -705,8 +705,23 @@ for (const [fps,enabled,expect] of [[1,true,30],[2,true,30],[3,true,30],[1,false
   assert.equal(args[args.indexOf('-t')+1],'9.000000');
   assert.equal(args.includes('-bf'),!!expect);
   if (expect) {
-    assert(filter.endsWith(`fps=${expect}:start_time=0:round=near`));
+    assert(filter.endsWith(`tpad=stop_mode=clone:stop=2,fps=${expect}:start_time=0:round=near`));
     assert.equal(args[args.indexOf('-bf')+1],'0');
     assert.equal(args[args.indexOf('-g')+1],String(expect));
-  } else assert(!filter.includes('fps='));
+  } else assert.doesNotMatch(filter,/tpad|fps=/);
+}
+
+// A composited 4 fps frame at 2.75s must survive through the 3.00s endpoint.
+// Only extend the input to fps, keeping the selected duration as the output cap.
+{
+  const h=harness(), item=await h.choose();
+  Object.assign(item.meta,{duration:3,fps:4,audio:false});
+  item.start=0;item.end=3;
+  item.timeOverlay.enabled=true;item.timeRegion={x:440,y:8,w:192,h:28};
+  Object.assign(item.scaleBar,{enabled:true,unitsPerPixel:.5,length:20});
+  h.$('format').value='mp4';h.$('quality').value='enhance';
+  await h.context.exportVideo();
+  const args=h.calls.exports.at(-1);
+  assert.equal(args[args.indexOf('-t')+1],'3.000000');
+  assert.match(args[args.indexOf('-filter_complex')+1], /withscale.*lanczos.*tpad=stop_mode=clone:stop=2,fps=24/);
 }
