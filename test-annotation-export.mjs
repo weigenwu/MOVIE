@@ -245,7 +245,9 @@ for (const input of ['avi','mp4']) for (const format of ['avi','mp4']) {
   assert.equal(placement.w,128,'Default source strip scales to 40 percent of a 320 pixel crop');
   assert(graph.includes(`scale=${placement.w}:${placement.h}:flags=lanczos`));
   assert(graph.includes(`overlay=${placement.x}:${placement.y}`));
-  assert.equal(args[args.indexOf('-map')+1],'[withtime]');
+  assert.equal(args[args.indexOf('-map')+1],format==='avi'?'[withtime]':'[ppt]');
+  assert.equal(args.includes('-bf'),format==='mp4');
+  assert.equal(graph.includes('fps=24:'),format==='mp4');
   assert.equal(args[args.indexOf('-c:v')+1],format==='avi'?'ffv1':'libx264');
   assert.match(h.$('download').download,new RegExp(`_time\\.${format}$`));
   assert.match(h.$('result-note').textContent,/原时间：自动保留/);
@@ -387,7 +389,8 @@ for (const timestamp of [false,true]) {
   assert(args.indexOf('-ss')<inputs[0]);
   assert(args.indexOf('-t')>inputs[1]+1,'-t must not limit the PNG input');
   assert.equal(args[args.indexOf('-t')+1],'1.500000');
-  assert.deepEqual(args.flatMap((value,index)=>value==='-map'?[args[index+1]]:[]),['[withscale]','0:a:0?']);
+  assert.deepEqual(args.flatMap((value,index)=>value==='-map'?[args[index+1]]:[]),['[ppt]','0:a:0?']);
+  assert.match(graph,/\[withscale\]format=yuv420p,fps=24:.*\[ppt\]$/);
   assert.match(graph,/\[1:v:0\]format=rgba\[bar\]/);
   assert.match(graph,/\[withtime\]\[bar\]overlay=/);
   assert.match(graph,/eof_action=repeat:repeatlast=1/);
@@ -411,7 +414,7 @@ for (const timestamp of [false,true]) {
   await h.context.exportVideo();
   const args=h.calls.exports[0];
   assert(!args.includes('-filter_complex'));
-  assert.equal(args[args.indexOf('-vf')+1],'crop=320:240:100:120:exact=1,setsar=1');
+  assert.equal(args[args.indexOf('-vf')+1],'crop=320:240:100:120:exact=1,setsar=1,format=yuv420p,fps=24:start_time=0:round=near');
   assert.doesNotMatch(h.$('download').download,/_time|_scale/);
 }
 
@@ -685,4 +688,25 @@ console.log('Large result preview, annotation-free crops, shared overlay geometr
   assert(h.calls.exports.at(-1).includes('ffv1'));
   assert.doesNotMatch(h.calls.exports.at(-1).join(' '),/unsharp|enhanced|1280:960/);
   assert.doesNotMatch(h.$('download').download,/enhanced/);
+}
+
+// The nine-second 1 fps case needs a standard presentation cadence with no
+// B-frame reordering, including when the user imports a previous MP4 export.
+for (const [fps,enabled,expect] of [[1,true,30],[2,true,30],[3,true,30],[1,false,0],[30,true,0],[24,true,0],[12,true,24]]) {
+  const h=harness(), item=await h.choose('mp4');
+  Object.assign(item.meta,{duration:9,fps,audio:false});
+  item.timeOverlay.enabled=false;item.start=0;item.end=9;
+  assert.equal(h.$('ppt').checked,true);
+  h.$('ppt').checked=enabled;
+  h.context.updateOutputSize();
+  assert.equal(h.$('ppt-label').hidden,fps>12);
+  await h.context.exportVideo();
+  const args=h.calls.exports[0], filter=args[args.indexOf('-vf')+1];
+  assert.equal(args[args.indexOf('-t')+1],'9.000000');
+  assert.equal(args.includes('-bf'),!!expect);
+  if (expect) {
+    assert(filter.endsWith(`fps=${expect}:start_time=0:round=near`));
+    assert.equal(args[args.indexOf('-bf')+1],'0');
+    assert.equal(args[args.indexOf('-g')+1],String(expect));
+  } else assert(!filter.includes('fps='));
 }

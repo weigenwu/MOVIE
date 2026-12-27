@@ -91,16 +91,23 @@ export function sharpenPreview(image, amount) {
   return image;
 }
 
-export function videoFilterArgs(crop, timestamp, scaleBar = null, enhance = false) {
+export function videoFilterArgs(crop, timestamp, scaleBar = null, enhance = false, presentationRate = 0) {
   const { factor, amount } = enhance ? enhancementPlan(crop) : { factor: 1, amount: 0 };
   const sharpen = amount ? `,format=yuv444p,unsharp=5:5:${amount}:3:3:0` : '';
   const args = compose(crop, timestamp, scaleBar, sharpen);
-  if (factor === 1) return args;
-  const scale = `scale=${crop.w * factor}:${crop.h * factor}:flags=lanczos,setsar=1`;
-  if (args[0] === '-filter_complex') {
-    args[1] += `;${args[3]}${scale}[enhanced]`;
-    args[3] = '[enhanced]';
-  } else args[3] += `,${scale}`;
+  function append(filter, output) {
+    if (args[0] === '-filter_complex') {
+      args[1] += `;${args[3]}${filter}${output}`;
+      args[3] = output;
+    } else args[3] += `,${filter}`;
+  }
+  if (factor > 1) append(`scale=${crop.w * factor}:${crop.h * factor}:flags=lanczos,setsar=1`, '[enhanced]');
+  // Repeat the finished frame, never interpolate movement or change the
+  // timestamp relative to its source. Convert to 4:2:0 before duplication.
+  if (presentationRate) {
+    if (!Number.isInteger(presentationRate) || presentationRate < 1 || presentationRate > 30) throw new Error('播放帧率无效');
+    append(`format=yuv420p,fps=${presentationRate}:start_time=0:round=near`, '[ppt]');
+  }
   return args;
 }
 

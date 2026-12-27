@@ -12,6 +12,10 @@ const serialized=p.writeProject([p.projectEntry(item)]),entries=p.readProject(se
 const enhanced=structuredClone(entry);
 Object.assign(enhanced.settings.exportSettings,{format:'mp4',quality:'enhance'});
 assert.equal(p.readProject(p.writeProject([enhanced]))[0].settings.exportSettings.quality,'enhance');
+enhanced.settings.exportSettings.ppt=false;
+assert.equal(p.readProject(p.writeProject([enhanced]))[0].settings.exportSettings.ppt,false);
+enhanced.settings.exportSettings.ppt='false';
+assert.throws(()=>p.writeProject([enhanced]));
 assert(!serialized.includes('blob:'));assert(!serialized.includes('"file"'));assert(!serialized.includes('"view"'));
 const restored={identity:{...identity},meta:{...item.meta}};
 assert(p.restoreEntry({identity:{...identity,lastModified:200},meta:{...item.meta}},entry),'A copied source may have a different mtime on another computer');

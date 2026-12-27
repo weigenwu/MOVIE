@@ -45,7 +45,7 @@ function updateFileBadge(item) {
   if (el) { el.textContent=state.label; el.dataset.state=state.state; }
 }
 function captureExportSettings() {
-  if (active?.meta) active.exportSettings={format:$('format').value,quality:$('quality').value,audio:$('audio').checked};
+  if (active?.meta) active.exportSettings={format:$('format').value,quality:$('quality').value,audio:$('audio').checked,ppt:$('ppt').checked};
 }
 function rememberEdits(item=active) {
   if (restoringPlan || !item?.identity || !item.meta || !item.exportSettings) return;
@@ -325,6 +325,7 @@ async function selectFile(item) {
     item.workflow ||= {state:'ready'};
     checkCancelled();
     $('aspect').value = item.aspect; $('audio').checked = item.exportSettings.audio;
+    $('ppt').checked = item.exportSettings.ppt !== false;
     $('format').value = item.exportSettings.format; $('quality').value = item.exportSettings.quality; $('format').onchange();
     $('audio').disabled = !item.meta.audio;
     $('media-stage').hidden = false; canvas.hidden = false; $('crop-badge').hidden = false; sync(); resize();
@@ -429,8 +430,19 @@ function updateScaleLength() {
 function enhancementEnabled() {
   return $('format').value === 'mp4' && $('quality').value === 'enhance';
 }
+// Repeat each low-rate frame for its own presentation interval. Pick an
+// integer multiple for integer-rate microscopy clips (4 fps -> 24, 1 -> 30).
+function presentationRate() {
+  const fps = active?.meta?.fps;
+  if ($('format').value !== 'mp4' || !(fps > 0 && fps <= 12)) return 0;
+  if (!Number.isInteger(fps) || 30 % fps === 0) return 30;
+  return 24 % fps === 0 ? 24 : fps * Math.floor(30 / fps);
+}
 function updateOutputSize() {
   const crop = active?.crop;
+  const rate = presentationRate();
+  $('ppt-label').hidden = !rate;
+  $('ppt-rate').textContent = rate ? `PPT 兼容 · ${rate} fps` : '';
   const plan = crop && enhancementEnabled() ? enhancementPlan(crop) : null;
   const factor = plan?.factor || 1;
   $('output-size').textContent = crop ? `${crop.w * factor} × ${crop.h * factor}` : '—';
@@ -903,7 +915,7 @@ $('quality').onchange=()=>{
   if(active?.meta && enhancementEnabled() && !resultMode)setViewMode(true);
   else drawTimePreview();
 };
-$('audio').onchange=()=>{captureExportSettings();rememberEdits();};
+$('ppt').onchange=$('audio').onchange=()=>{captureExportSettings();rememberEdits();};
 function outputLocation(note) {
   $('output-folder').textContent = outputFolder ? `${folderRemembered ? '已记住' : '本次保存'}：${outputFolder.name}${outputPermission === 'granted' ? ' · 自动保存' : ' · 待允许访问'}` : '浏览器下载';
   $('choose-output').textContent = outputFolder ? '更换文件夹' : '选择文件夹';
@@ -1011,9 +1023,10 @@ async function exportVideo(advance=false){
     const path=await mount(active),format=$('format').value,c={...active.crop},duration=active.end-active.start;
     if(!(duration>0&&c.w>=2&&c.h>=2&&c.x+c.w<=active.meta.width&&c.y+c.h<=active.meta.height))throw new Error('裁剪参数无效');
     const patch=scalePatch(), enhance=enhancementEnabled();
-    const annotations=annotationSummary() + (enhance ? ' · 自动增强（展示用）' : '');
+    const rate=$('ppt').checked ? presentationRate() : 0;
+    const annotations=annotationSummary() + (enhance ? ' · 自动增强（展示用）' : '') + (rate ? ` · PPT 兼容 ${rate} fps` : '');
     const out=`/output.${format}`,name=`${active.file.name.replace(/\.[^.]+$/,'')}_crop_${c.w}x${c.h}_${active.start.toFixed(3)}-${active.end.toFixed(3)}${active.timeOverlay.enabled?'_time':''}${patch?'_scale':''}${enhance?'_enhanced':''}.${format}`;
-    processingDuration=duration;if(operation)operation.totalFrames=Math.ceil(duration*active.meta.fps);
+    processingDuration=duration;if(operation)operation.totalFrames=Math.ceil(duration*(rate || active.meta.fps));
     setPhase('prepare');progress('正在准备编码…');
     const args=['-stats','-stats_period','0.5','-ss',active.start.toFixed(6),'-i',path];
     if(patch){
@@ -1023,10 +1036,13 @@ async function exportVideo(advance=false){
       args.push('-i','/scale.png');
     }
     args.push('-t',duration.toFixed(6));
-    args.push(...videoFilterArgs(c, {...active.timeOverlay, region:active.timeRegion, meta:active.meta, transparent:active.transparentAnnotations},patch?.layout,enhance));
+    args.push(...videoFilterArgs(c, {...active.timeOverlay, region:active.timeRegion, meta:active.meta, transparent:active.transparentAnnotations},patch?.layout,enhance,rate));
     if($('audio').checked&&active.meta.audio)args.push('-map','0:a:0?');else args.push('-an');
-    if(format==='mp4')args.push('-c:v','libx264','-preset',enhance?'veryfast':'fast','-crf',enhance?'12':$('quality').value,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart');
-    else args.push('-c:v','ffv1','-level','3','-c:a','pcm_s16le');
+    if(format==='mp4'){
+      args.push('-c:v','libx264','-preset',enhance||rate?'veryfast':'fast','-crf',enhance?'12':$('quality').value,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart');
+      // Avoid multi-second reorder delays on Windows without retiming audio.
+      if(rate)args.push('-bf','0','-g',String(rate),'-sc_threshold','0');
+    } else args.push('-c:v','ffv1','-level','3','-c:a','pcm_s16le');
     args.push('-threads','1',out);
     try{
       setPhase('encode');progress('正在编码视频…',0);await exec(args);setPhase('package');progress('正在整理导出文件…');const data=await engine.readFile(out);if(!data.length)throw new Error('导出文件为空');
