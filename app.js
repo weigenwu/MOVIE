@@ -686,7 +686,7 @@ function expandWorkspace(expanded) {
   $('expand-workspace').setAttribute('aria-expanded', String(expanded));
   $('expand-workspace').textContent = expanded ? '收起' : '展开';
   dragging = null;
-  document.querySelector('.editor').scrollIntoView({ block:'start' });
+  requestAnimationFrame(resize);
 }
 $('expand-workspace').onclick = () => expandWorkspace($('expand-workspace').getAttribute('aria-expanded') !== 'true');
 document.addEventListener('keydown', e => {
@@ -1059,6 +1059,95 @@ async function exportVideo(advance=false){
 }
 $('export').onclick=()=>exportVideo();
 $('export-next').onclick=()=>exportVideo(true);
+// The same controls stay mounted across tabs so edits, focus and export state survive layout changes.
+function setupWorkspace() {
+  const tabs = [...document.querySelectorAll('.inspector-tabs [role="tab"]')];
+  if (!tabs.length) return;
+  const panels = document.querySelector('.panels');
+  const workspace = document.querySelector('.workspace');
+  const editor = document.querySelector('.editor');
+  const shortWindow = matchMedia('(max-height: 520px)');
+  const output = $('panel-output');
+  const outputTab = $('tab-output');
+
+  function selectTab(next) {
+    for (const tab of tabs) {
+      const selected = tab === next;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      const panel = $(tab.getAttribute('aria-controls'));
+      panel.hidden = !selected && (panel !== output || shortWindow.matches);
+    }
+    panels.scrollTop = 0;
+  }
+  // Only short windows need a separate tab for export options. Keep the same inputs.
+  function fitSettings() {
+    const compact = shortWindow.matches;
+    const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+    outputTab.hidden = !compact;
+    if (compact) {
+      panels.append(output);
+      output.setAttribute('role','tabpanel');
+      output.setAttribute('aria-labelledby',outputTab.id);
+    } else {
+      document.querySelector('.export-section').prepend(output);
+      output.removeAttribute('role');
+      output.removeAttribute('aria-labelledby');
+    }
+    selectTab(selected.hidden ? tabs[0] : selected);
+  }
+  shortWindow.addEventListener('change', fitSettings);
+  fitSettings();
+  tabs.forEach(tab => {
+    tab.onclick = () => selectTab(tab);
+    tab.onkeydown = event => {
+      const visible = tabs.filter(t => !t.hidden);
+      const i = visible.indexOf(tab);
+      const index = {ArrowRight:i+1, ArrowLeft:i-1, Home:0, End:visible.length-1}[event.key];
+      if (index == null) return;
+      event.preventDefault();
+      const next = visible[(index + visible.length) % visible.length];
+      selectTab(next);
+      next.focus();
+    };
+  });
+
+  const drawers = ['library','settings'];
+  function drawer(name = '') {
+    for (const id of drawers) {
+      workspace.classList.toggle('show-' + id, id === name);
+      $(id + '-toggle').setAttribute('aria-expanded', String(id === name));
+      $(id).inert = !!name && id !== name;
+    }
+    $('settings-toggle').textContent = name === 'settings' ? '返回视频' : '设置与导出';
+    $('library-toggle').textContent = name === 'library' ? '收起' : '素材';
+    editor.inert = !!name;
+    $('close-drawer').hidden = !name;
+    if (name === 'library') $('file-list').querySelector('.active')?.scrollIntoView({block:'nearest'});
+  }
+  for (const id of drawers) {
+    const button = $(id + '-toggle');
+    button.onclick = () => drawer(button.getAttribute('aria-expanded') === 'true' ? '' : id);
+  }
+  $('close-drawer').onclick = () => drawer();
+  for (const id of ['file-input','folder-input','plan-input']) {
+    $(id).addEventListener('change', () => drawer());
+  }
+  $('file-list').addEventListener('click', e => { if (e.target.closest('.file-item')) drawer(); });
+  for (const id of ['export','export-next','measure-scale']) $(id).addEventListener('click', () => drawer());
+  $('dismiss-result').onclick = () => { $('result').hidden = true; };
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || $('close-drawer').hidden || document.querySelector('dialog[open]')) return;
+    const button = drawers.find(id => workspace.classList.contains('show-' + id));
+    drawer();
+    if (button) $(button + '-toggle').focus();
+    event.stopPropagation();
+  }, true);
+  for (const breakpoint of ['(max-width: 1080px)', '(max-width: 760px)']) {
+    matchMedia(breakpoint).addEventListener('change', () => drawer());
+  }
+}
+setupWorkspace();
 $('help-button').onclick=()=>$('help').showModal();$('close-help').onclick=()=>$('help').close();
 window.addEventListener('beforeunload',e=>{if(busy){e.preventDefault();e.returnValue='';}});
 // Optional structured access uses the same validated state as the visible controls.
