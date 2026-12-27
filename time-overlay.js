@@ -53,14 +53,65 @@ export function timeOverlayLayout(crop, region, position = 'top-right', widthPer
   return { x: position === 'top-left' ? margin : crop.w - margin - w, y: margin, w, h };
 }
 
-export function videoFilterArgs(crop, timestamp, scaleBar = null) {
+// Keep calibration in source pixels. Only the final composite is enlarged.
+// Limit the extra work on small crops, and never shrink a larger source.
+export function enhancementPlan({ w, h }) {
+  const factor = Math.max(1, Math.min(4, Math.floor(1600 / Math.max(w, h))));
+  return { factor, amount: Math.min(w, h) >= 6 ? 0.45 : 0 };
+}
+
+// Approximate FFmpeg's 5x5 unsharp kernel in the preview. The same luma
+// adjustment goes to R, G and B. Never modify the input frame or the labels.
+export function sharpenPreview(image, amount) {
+  const { width: w, height: h, data } = image;
+  if (!amount || w < 5 || h < 5) return image;
+  const rows = new Float32Array(w * h);
+  const line = new Float32Array(w);
+  for (let y = 0; y < h; y++) {
+    const start = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = (start + x) * 4;
+      line[x] = (77 * data[i] + 150 * data[i+1] + 29 * data[i+2]) / 256;
+    }
+    for (let x = 0; x < w; x++) {
+      rows[start + x] = (line[Math.max(0,x-2)] + 4 * line[Math.max(0,x-1)] + 6 * line[x]
+        + 4 * line[Math.min(w-1,x+1)] + line[Math.min(w-1,x+2)]) / 16;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const a = Math.max(0,y-2)*w, b = Math.max(0,y-1)*w, c = y*w;
+    const d = Math.min(h-1,y+1)*w, e = Math.min(h-1,y+2)*w;
+    for (let x = 0; x < w; x++) {
+      const i = (c + x) * 4;
+      const blur = (rows[a+x] + 4*rows[b+x] + 6*rows[c+x] + 4*rows[d+x] + rows[e+x]) / 16;
+      const delta = Math.round(amount * ((77*data[i] + 150*data[i+1] + 29*data[i+2]) / 256 - blur));
+      data[i] += delta; data[i+1] += delta; data[i+2] += delta;
+    }
+  }
+  return image;
+}
+
+export function videoFilterArgs(crop, timestamp, scaleBar = null, enhance = false) {
+  const { factor, amount } = enhance ? enhancementPlan(crop) : { factor: 1, amount: 0 };
+  const sharpen = amount ? `,format=yuv444p,unsharp=5:5:${amount}:3:3:0` : '';
+  const args = compose(crop, timestamp, scaleBar, sharpen);
+  if (factor === 1) return args;
+  const scale = `scale=${crop.w * factor}:${crop.h * factor}:flags=lanczos,setsar=1`;
+  if (args[0] === '-filter_complex') {
+    args[1] += `;${args[3]}${scale}[enhanced]`;
+    args[3] = '[enhanced]';
+  } else args[3] += `,${scale}`;
+  return args;
+}
+
+function compose(crop, timestamp, scaleBar, sharpen) {
   const cropFilter = c => `crop=${c.w}:${c.h}:${c.x}:${c.y}:exact=1`;
+  const scene = cropFilter(crop) + sharpen;
   if (scaleBar) {
-    const previous = videoFilterArgs(crop,timestamp);
-    const graph = timestamp?.enabled ? previous[1] : `[0:v:0]${cropFilter(crop)},setsar=1[withtime]`;
+    const graph = timestamp?.enabled ? compose(crop,timestamp,null,sharpen)[1] : `[0:v:0]${scene},setsar=1[withtime]`;
     return ['-filter_complex', graph + `;[1:v:0]format=rgba[bar];[withtime][bar]overlay=${scaleBar.x}:${scaleBar.y}:format=rgb:eof_action=repeat:repeatlast=1[withscale]`, '-map','[withscale]'];
   }
-  if (!timestamp?.enabled) return ['-map', '0:v:0', '-vf', `${cropFilter(crop)},setsar=1`];
+  if (!timestamp?.enabled) return ['-map', '0:v:0', '-vf', `${scene},setsar=1`];
   const r = timestamp.region;
   const error = timeRegionError(r, timestamp.meta);
   if (error) throw new Error(error);
@@ -75,7 +126,7 @@ export function videoFilterArgs(crop, timestamp, scaleBar = null) {
   const matte = recolor ? `,format=rgba,geq=r=${transparent?255:`'${alpha}'`}:g=${color==='red'?0:255}:b=${color==='red'?0:255}:a=${transparent?`'${alpha}'`:255}:interpolation=nearest` : '';
   // One input + split keeps both branches frame-aligned, including trimmed clips.
   // RGB overlay avoids chroma subsampling before lossless FFV1 output.
-  const graph = `[0:v:0]split=2[scene][clock];[scene]${cropFilter(crop)},format=rgb24[base];` +
+  const graph = `[0:v:0]split=2[scene][clock];[scene]${scene},format=rgb24[base];` +
     `[clock]${cropFilter(r)}${matte}${resize},format=${recolor?'rgba':'rgb24'}[stamp];` +
     `[base][stamp]overlay=${p.x}:${p.y}:format=rgb:shortest=1,setsar=1[withtime]`;
   return ['-filter_complex', graph, '-map', '[withtime]'];

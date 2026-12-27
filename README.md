@@ -6,7 +6,7 @@ This branch contains the built static editor and its local processing engine.
 Video files stay in the user's browser.
 
 Source branch: codex/video-crop-studio
-Source commit: 009f6f7dd98637f3c35140c21cd9c147515c7e92
+Source commit: 2695c65a51ba6d3673e4f15963a58ccdd86f7971
 Build: npm ci && npm run build
 Deployment: GitHub Pages, deploy from codex/pages at / (with .nojekyll).
 

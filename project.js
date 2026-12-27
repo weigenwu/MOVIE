@@ -48,7 +48,7 @@ export function validateEntry(entry) {
   if (s.scaleReference!==null && (!positive(s.scaleReference?.pixelLength) || s.scaleReference.pixelLength>Math.hypot(m.width,m.height) ||
     (s.scaleReference.w!==undefined && (!rect(s.scaleReference,m) || s.scaleReference.pixelLength>s.scaleReference.w)))) fail();
   if (!['idle','found','missing'].includes(s.autoTimeState) || !['idle','found','missing','manual'].includes(s.autoScaleState) ||
-    !e || !['mp4','avi'].includes(e.format) || !['15','18','23'].includes(e.quality) || !bool(e.audio) || !['ready','saved','downloaded'].includes(entry.state)) fail();
+    !e || !['mp4','avi'].includes(e.format) || !['15','18','23','enhance'].includes(e.quality) || !bool(e.audio) || !['ready','saved','downloaded'].includes(entry.state)) fail();
   // Whitelist every restored field instead of assigning untrusted objects.
   return {identity:{name:id.name,size:id.size,lastModified:id.lastModified,sampleHash:id.sampleHash},meta:{width:m.width,height:m.height,duration:m.duration,fps:m.fps},
     state:entry.state,settings:{crop:{x:s.crop.x,y:s.crop.y,w:s.crop.w,h:s.crop.h},start:s.start,end:s.end,aspect:s.aspect,
