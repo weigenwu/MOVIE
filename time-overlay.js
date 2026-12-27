@@ -106,7 +106,9 @@ export function videoFilterArgs(crop, timestamp, scaleBar = null, enhance = fals
   // timestamp relative to its source. Convert to 4:2:0 before duplication.
   if (presentationRate) {
     if (!Number.isInteger(presentationRate) || presentationRate < 1 || presentationRate > 30) throw new Error('播放帧率无效');
-    append(`format=yuv420p,fps=${presentationRate}:start_time=0:round=near`, '[ppt]');
+    // Overlay can report EOF at the last frame's PTS. Supply a following
+    // timestamp so fps emits its full interval. The output -t bounds the clip.
+    append(`format=yuv420p,tpad=stop_mode=clone:stop=2,fps=${presentationRate}:start_time=0:round=near`, '[ppt]');
   }
   return args;
 }
