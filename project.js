@@ -49,6 +49,7 @@ export function validateEntry(entry) {
     (s.scaleReference.w!==undefined && (!rect(s.scaleReference,m) || s.scaleReference.pixelLength>s.scaleReference.w)))) fail();
   if (!['idle','found','missing'].includes(s.autoTimeState) || !['idle','found','missing','manual'].includes(s.autoScaleState) ||
     !e || !['mp4','avi'].includes(e.format) || !['15','18','23','enhance'].includes(e.quality) || !bool(e.audio) || !['ready','saved','downloaded'].includes(entry.state)) fail();
+  if (e.ppt !== undefined && !bool(e.ppt)) fail();
   // Whitelist every restored field instead of assigning untrusted objects.
   return {identity:{name:id.name,size:id.size,lastModified:id.lastModified,sampleHash:id.sampleHash},meta:{width:m.width,height:m.height,duration:m.duration,fps:m.fps},
     state:entry.state,settings:{crop:{x:s.crop.x,y:s.crop.y,w:s.crop.w,h:s.crop.h},start:s.start,end:s.end,aspect:s.aspect,
@@ -57,7 +58,7 @@ export function validateEntry(entry) {
       transparentAnnotations:s.transparentAnnotations,
       scaleBar:{enabled:b.enabled,autoLength:b.autoLength,length:b.length,unit:b.unit,unitsPerPixel:b.unitsPerPixel,referenceLength:b.referenceLength,referenceUnit:b.referenceUnit,position:b.position},
       scaleReference:s.scaleReference?(s.scaleReference.w!==undefined?{x:s.scaleReference.x,y:s.scaleReference.y,w:s.scaleReference.w,h:s.scaleReference.h,pixelLength:s.scaleReference.pixelLength}:{pixelLength:s.scaleReference.pixelLength}):null,
-      autoTimeState:s.autoTimeState,autoScaleState:s.autoScaleState,exportSettings:{format:e.format,quality:e.quality,audio:e.audio}}};
+      autoTimeState:s.autoTimeState,autoScaleState:s.autoScaleState,exportSettings:{format:e.format,quality:e.quality,audio:e.audio,...(e.ppt===undefined?{}:{ppt:e.ppt})}}};
 }
 export function readProject(text) {
   if (typeof text!=='string' || text.length>5*1024*1024) fail();
