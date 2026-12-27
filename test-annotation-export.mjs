@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 // itself is covered separately by the actual WASM/export-pixel regression tests.
 const source = readFileSync(new URL('./src/app.js', import.meta.url), 'utf8');
 const loadModule = file => import(`data:text/javascript;base64,${Buffer.from(readFileSync(new URL(file, import.meta.url), 'utf8')).toString('base64')}`);
-const { timeOverlayLayout, timeRegionError, originalTimeVisible, applyTimeMatte, videoFilterArgs } = await loadModule('./src/time-overlay.js');
+const { timeOverlayLayout, timeRegionError, originalTimeVisible, applyTimeMatte, videoFilterArgs, enhancementPlan, sharpenPreview } = await loadModule('./src/time-overlay.js');
 const { scaleBarLayout, drawScaleBar, suggestedScaleLength, calibrationFromReference } = await loadModule('./src/scale-bar.js');
 function section(start, end) {
   const from = source.indexOf(start), to = source.indexOf(end, from + start.length);
@@ -49,7 +49,7 @@ function harness() {
     resultURL:null, outputFolder:null, dragging:null, spacePan:false, panMode:false, moveMode:false,
     requestAnimationFrame:f=>f(),
     resultMode:false,restoringPlan:false,operation:null,files:[],captureExportSettings(){},rememberEdits(){},restorePlanFor:async()=>{},setViewMode(){},setWorkflow(){},markExport(){},editSignature:()=>'test',advanceAfterExport:async()=>{},setPhase(){},
-    calibrationMode:false, previewEpoch:0, timeOverlayLayout, timeRegionError, originalTimeVisible, videoFilterArgs,
+    calibrationMode:false, previewEpoch:0, timeOverlayLayout, timeRegionError, originalTimeVisible, videoFilterArgs, enhancementPlan, sharpenPreview,
     applyTimeMatte(imageData,options){const result=applyTimeMatte(imageData,options);calls.mattes.push({options:json(options),pixels:Array.from(result.data.slice(0,16))});return result;},
     scaleBarLayout, drawScaleBar, suggestedScaleLength, calibrationFromReference, Blob,
     URL:{createObjectURL:()=> 'blob:test-result',revokeObjectURL(){}},
@@ -647,3 +647,42 @@ console.log('Application annotation defaults, automatic scale calibration/length
   h.$('frame').src='blob:other-source';h.drawCalls.length=0;h.context.drawTimePreview();assert.equal(h.drawCalls.length,0,'Do not composite frames owned by a different file');
 }
 console.log('Large result preview, annotation-free crops, shared overlay geometry and source ownership passed.');
+
+{
+  const h=harness();
+  const item=h.makeFile('avi','clip_crop_640x480_0.000-3.000_time_scale(1).avi');
+  await h.context.selectFile(item);
+  assert.equal(h.calls.detections.length,0);
+  assert.equal(h.calls.scaleDetections.length,0);
+  assert.equal(h.context.annotationError(),'');
+  assert.match(h.context.annotationSummary(),/沿用/);
+  h.$('quality').value='enhance';
+  await h.context.exportVideo();
+  assert(h.calls.exports[0].includes('-vf'));
+  assert(!h.calls.exports[0].includes('-filter_complex'));
+  assert.match(h.calls.exports[0].join(' '),/unsharp=.*scale=1280:960/);
+}
+
+// An enhancement is a presentation derivative. Switching to lossless AVI
+// must bypass even a previously selected enhancement preset.
+{
+  const h=harness(), item=await h.choose();
+  h.context.resultMode=true;
+  item.timeRegion={x:440,y:8,w:192,h:28};
+  Object.assign(item.scaleBar,{enabled:true,unitsPerPixel:.5,length:20});
+  h.$('format').value='mp4';h.$('quality').value='enhance';
+  h.context.drawTimePreview();
+  assert.equal(h.$('result-preview').width,1280);
+  assert.equal(h.$('result-preview').height,960);
+  await h.context.exportVideo();
+  const args=h.calls.exports.at(-1);
+  assert.equal(args[args.indexOf('-crf')+1],'12');
+  assert.match(args[args.indexOf('-filter_complex')+1], /unsharp=.*\[clock\]crop=.*\[withscale\]scale=1280:960:flags=lanczos/);
+  assert.match(h.$('download').download,/_enhanced\.mp4$/);
+  h.$('format').value='avi'; h.context.drawTimePreview();
+  assert.equal(h.$('result-preview').width,320);
+  await h.context.exportVideo();
+  assert(h.calls.exports.at(-1).includes('ffv1'));
+  assert.doesNotMatch(h.calls.exports.at(-1).join(' '),/unsharp|enhanced|1280:960/);
+  assert.doesNotMatch(h.$('download').download,/enhanced/);
+}

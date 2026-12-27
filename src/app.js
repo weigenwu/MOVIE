@@ -1,6 +1,6 @@
 import { openRawAVI } from './raw-avi.js';
 import { folderSetting, writeToFolder } from './save-location.js';
-import { timeOverlayLayout, videoFilterArgs, timeRegionError, originalTimeVisible, applyTimeMatte } from './time-overlay.js';
+import { timeOverlayLayout, videoFilterArgs, timeRegionError, originalTimeVisible, applyTimeMatte, enhancementPlan, sharpenPreview } from './time-overlay.js';
 import { detectTimeRegion } from './auto-time-region.js';
 import { scaleBarLayout, drawScaleBar, calibrationFromReference, suggestedScaleLength } from './scale-bar.js';
 import { detectScaleReference } from './auto-scale-region.js';
@@ -231,6 +231,10 @@ async function probe(item) {
   item.transparentAnnotations = true;
   item.scaleBar = { enabled:true, autoLength:true, length:50, unit:'µm', unitsPerPixel:null, referenceLength:50, referenceUnit:'µm', position:'bottom-right' };
   item.scaleReference = null; item.autoScaleState = 'idle';
+  // Reopening a named FrameCut export for enhancement should not stamp it
+  // a second time or assume its calibrated bar is the original 50 µm rule.
+  item.preannotated = /_crop_\d+x\d+_\d+\.\d{3}-\d+\.\d{3}_time_scale(?:_enhanced)?(?:\s*\(\d+\))?\.(avi|mp4)$/i.test(item.file.name);
+  if (item.preannotated) item.timeOverlay.enabled = item.scaleBar.enabled = false;
 }
 function renderFiles() {
   $('file-count').textContent = files.length;
@@ -413,7 +417,7 @@ function sync() {
   $('selected-track').style.left = `${start / meta.duration * 100}%`; $('selected-track').style.right = `${(1 - end / meta.duration) * 100}%`;
   $('clock').innerHTML = `${time(current)} <span>/ ${time(meta.duration)}</span>`;
   $('selection-duration').textContent = `保留 ${(end-start).toFixed(3)} 秒`;
-  $('output-size').textContent = `${crop.w} × ${crop.h}`; $('output-duration').textContent = `${(end-start).toFixed(3)} 秒`;
+  updateOutputSize(); $('output-duration').textContent = `${(end-start).toFixed(3)} 秒`;
   $('crop-badge').textContent = calibrationMode ? '沿原标尺两端拖线 · Esc 取消' : `${crop.w} × ${crop.h}`;
   syncTimeOverlay(); drawCrop();rememberEdits();
   if(resultMode)resize();
@@ -421,6 +425,20 @@ function sync() {
 function updateScaleLength() {
   const s = active?.scaleBar;
   if (s?.autoLength && (s.unit === 'px' || s.unitsPerPixel > 0)) s.length = suggestedScaleLength(active.crop,s);
+}
+function enhancementEnabled() {
+  return $('format').value === 'mp4' && $('quality').value === 'enhance';
+}
+function updateOutputSize() {
+  const crop = active?.crop;
+  const plan = crop && enhancementEnabled() ? enhancementPlan(crop) : null;
+  const factor = plan?.factor || 1;
+  $('output-size').textContent = crop ? `${crop.w * factor} × ${crop.h * factor}` : '—';
+  $('quality-note').hidden = !plan;
+  if (plan) {
+    const effects = [plan.amount && '轻度锐化', factor > 1 && `${factor}× 等比放大`].filter(Boolean);
+    $('quality-note').textContent = [...effects, '仅供展示'].join(' · ');
+  }
 }
 function annotationError() {
   if (!active?.meta) return '';
@@ -438,6 +456,10 @@ function annotationError() {
 }
 function annotationSummary() {
   if (!active?.meta) return '';
+  if (active.preannotated && !active.timeOverlay.enabled && !active.scaleBar.enabled) {
+    return active.crop.w === even(active.meta.width) && active.crop.h === even(active.meta.height)
+      ? '沿用成片中的时间和标尺' : '请检查选区内是否保留了原时间和标尺';
+  }
   return `原时间：${active.timeOverlay.enabled ? active.timeRegion ? '自动保留' : '待定位' : '关闭'} · 标尺：${active.scaleBar.enabled ? `${active.scaleBar.length} ${active.scaleBar.unit}` : '关闭'}`;
 }
 function syncTimeOverlay() {
@@ -517,12 +539,24 @@ function drawTimePreview() {
   // Both views compose the same frame and source-pixel geometry as the export.
   const targets=[[$('time-preview'),440,240]];
   if(resultMode)targets.push([$('result-preview'),2048,2048]);
+  const plan=enhancementEnabled() ? enhancementPlan(c) : null;
+  let scene=null;
+  if(plan?.amount && (resultMode || !$('time-preview').hidden)){
+    // Bound preview work for large inputs. Actual encoding reads the original.
+    const fit=Math.min(1,sx,sy,960/c.w,960/c.h);
+    scene=document.createElement('canvas');
+    scene.width=Math.max(1,Math.round(c.w*fit));scene.height=Math.max(1,Math.round(c.h*fit));
+    const paint=scene.getContext('2d',{willReadFrequently:true});
+    paint.drawImage(source,c.x*sx,c.y*sy,c.w*sx,c.h*sy,0,0,scene.width,scene.height);
+    paint.putImageData(sharpenPreview(paint.getImageData(0,0,scene.width,scene.height),plan.amount),0,0);
+  }
   for(const [preview,maxW,maxH] of targets){
-    const scale=Math.min(1,maxW/c.w,maxH/c.h);
+    const scale=Math.min(plan?.factor || 1,maxW/c.w,maxH/c.h);
     const width=Math.max(1,Math.round(c.w*scale)),height=Math.max(1,Math.round(c.h*scale));
     if(preview.width!==width)preview.width=width;if(preview.height!==height)preview.height=height;
     const pc=preview.getContext('2d');pc.clearRect(0,0,width,height);pc.imageSmoothingEnabled=true;pc.imageSmoothingQuality='high';
-    pc.drawImage(source,c.x*sx,c.y*sy,c.w*sx,c.h*sy,0,0,width,height);
+    if(scene)pc.drawImage(scene,0,0,width,height);
+    else pc.drawImage(source,c.x*sx,c.y*sy,c.w*sx,c.h*sy,0,0,width,height);
     if(stamp){const p=timeLayout;pc.drawImage(stamp,p.x/c.w*width,p.y/c.h*height,p.w/c.w*width,p.h/c.h*height);}
     if(patch){const p=patch.layout;pc.drawImage(patch.canvas,p.x/c.w*width,p.y/c.h*height,p.width/c.w*width,p.height/c.h*height);}
   }
@@ -857,8 +891,19 @@ $('play').onclick=async()=>{
 video.ontimeupdate=()=>{if(!active?.meta||video.hidden||busy||!previewPlaying)return;active.current=clamp(video.currentTime+clipOffset,0,active.meta.duration);if(active.current>=active.end){video.pause();active.current=active.end;}sync();};
 function animateComposition(){if(video.paused||video.hidden||!previewPlaying)return;drawTimePreview();if(compositionCallback!==null)return;const tick=()=>{compositionCallback=null;animateComposition();};compositionCallback=video.requestVideoFrameCallback?video.requestVideoFrameCallback(tick):requestAnimationFrame(tick);}
 video.onplay=()=>{if(!video.hidden){$('play').textContent='Ⅱ';animateComposition();}};video.onpause=video.onended=()=>{if(active?.raw&&video.hidden)return;$('play').textContent='▶';previewPlaying=false;};
-$('format').onchange=()=>{$('quality-label').hidden=$('format').value==='avi';$('export-note').textContent=$('format').value==='avi'?'无损文件较大，建议用 VLC 播放。':'';captureExportSettings();rememberEdits();};
-$('quality').onchange=$('audio').onchange=()=>{captureExportSettings();rememberEdits();};
+$('format').onchange=()=>{
+  const lossless=$('format').value==='avi';
+  $('quality-label').hidden=lossless;
+  $('export-note').textContent=lossless?'无损文件较大，建议用 VLC 播放。':'';
+  captureExportSettings();updateOutputSize();rememberEdits();
+  if(!busy)drawTimePreview();
+};
+$('quality').onchange=()=>{
+  captureExportSettings();updateOutputSize();rememberEdits();
+  if(active?.meta && enhancementEnabled() && !resultMode)setViewMode(true);
+  else drawTimePreview();
+};
+$('audio').onchange=()=>{captureExportSettings();rememberEdits();};
 function outputLocation(note) {
   $('output-folder').textContent = outputFolder ? `${folderRemembered ? '已记住' : '本次保存'}：${outputFolder.name}${outputPermission === 'granted' ? ' · 自动保存' : ' · 待允许访问'}` : '浏览器下载';
   $('choose-output').textContent = outputFolder ? '更换文件夹' : '选择文件夹';
@@ -965,8 +1010,9 @@ async function exportVideo(advance=false){
     checkCancelled();setWorkflow(item,'exporting');
     const path=await mount(active),format=$('format').value,c={...active.crop},duration=active.end-active.start;
     if(!(duration>0&&c.w>=2&&c.h>=2&&c.x+c.w<=active.meta.width&&c.y+c.h<=active.meta.height))throw new Error('裁剪参数无效');
-    const patch=scalePatch(), annotations=annotationSummary();
-    const out=`/output.${format}`,name=`${active.file.name.replace(/\.[^.]+$/,'')}_crop_${c.w}x${c.h}_${active.start.toFixed(3)}-${active.end.toFixed(3)}${active.timeOverlay.enabled?'_time':''}${patch?'_scale':''}.${format}`;
+    const patch=scalePatch(), enhance=enhancementEnabled();
+    const annotations=annotationSummary() + (enhance ? ' · 自动增强（展示用）' : '');
+    const out=`/output.${format}`,name=`${active.file.name.replace(/\.[^.]+$/,'')}_crop_${c.w}x${c.h}_${active.start.toFixed(3)}-${active.end.toFixed(3)}${active.timeOverlay.enabled?'_time':''}${patch?'_scale':''}${enhance?'_enhanced':''}.${format}`;
     processingDuration=duration;if(operation)operation.totalFrames=Math.ceil(duration*active.meta.fps);
     setPhase('prepare');progress('正在准备编码…');
     const args=['-stats','-stats_period','0.5','-ss',active.start.toFixed(6),'-i',path];
@@ -977,9 +1023,9 @@ async function exportVideo(advance=false){
       args.push('-i','/scale.png');
     }
     args.push('-t',duration.toFixed(6));
-    args.push(...videoFilterArgs(c, {...active.timeOverlay, region:active.timeRegion, meta:active.meta, transparent:active.transparentAnnotations},patch?.layout));
+    args.push(...videoFilterArgs(c, {...active.timeOverlay, region:active.timeRegion, meta:active.meta, transparent:active.transparentAnnotations},patch?.layout,enhance));
     if($('audio').checked&&active.meta.audio)args.push('-map','0:a:0?');else args.push('-an');
-    if(format==='mp4')args.push('-c:v','libx264','-preset','fast','-crf',$('quality').value,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart');
+    if(format==='mp4')args.push('-c:v','libx264','-preset',enhance?'veryfast':'fast','-crf',enhance?'12':$('quality').value,'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart');
     else args.push('-c:v','ffv1','-level','3','-c:a','pcm_s16le');
     args.push('-threads','1',out);
     try{

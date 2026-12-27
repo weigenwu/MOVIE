@@ -1,5 +1,5 @@
 // This worker is scoped only to this editor, never to the shared host root.
-const RELEASE = '2026-10-08-offline-v1';
+const RELEASE = 'clarity-offline-v1';
 const ASSET_BASE = './'; // Publication pins this to the same commit as index.html.
 const EXPECTED = {}; // Build injects SHA-256 hashes for every cached asset.
 const FILES = ['app.js', 'style.css', 'offline.js', 'raw-avi.js', 'save-location.js', 'time-overlay.js', 'scale-bar.js', 'auto-time-region.js', 'auto-scale-region.js', 'project.js', 'workflow.js', 'vendor/ffmpeg.js', 'vendor/814.ffmpeg.js', 'vendor/ffmpeg-core.js', 'vendor/core-1.bin', 'vendor/core-2.bin'];
@@ -18,7 +18,7 @@ async function checkedFetch(url, html = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 90000);
   try {
-    const response = await fetch(url, { cache: html ? 'reload' : 'default', signal: controller.signal });
+    const response = await fetch(url, { cache: html || !url.includes('/vendor/') ? 'reload' : 'default', signal: controller.signal });
     if (!response.ok || response.type === 'opaque') throw new Error(`Cache HTTP ${response.status}`);
     const type = response.headers.get('content-type') || '';
     const bytes = await response.arrayBuffer();

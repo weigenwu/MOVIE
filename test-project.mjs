@@ -9,6 +9,9 @@ const item={identity,meta:{width:800,height:640,duration:3,fps:4,audio:false},cr
   scaleBar:{enabled:true,autoLength:true,length:20,unit:'µm',unitsPerPixel:.5,referenceLength:50,referenceUnit:'µm',position:'bottom-right'},
   scaleReference:{x:16,y:600,w:100,h:4,pixelLength:100},autoTimeState:'found',autoScaleState:'found',exportSettings:{format:'avi',quality:'18',audio:false},workflow:{state:'saved'},current:1,view:{zoom:2},file};
 const serialized=p.writeProject([p.projectEntry(item)]),entries=p.readProject(serialized),entry=entries[0];
+const enhanced=structuredClone(entry);
+Object.assign(enhanced.settings.exportSettings,{format:'mp4',quality:'enhance'});
+assert.equal(p.readProject(p.writeProject([enhanced]))[0].settings.exportSettings.quality,'enhance');
 assert(!serialized.includes('blob:'));assert(!serialized.includes('"file"'));assert(!serialized.includes('"view"'));
 const restored={identity:{...identity},meta:{...item.meta}};
 assert(p.restoreEntry({identity:{...identity,lastModified:200},meta:{...item.meta}},entry),'A copied source may have a different mtime on another computer');

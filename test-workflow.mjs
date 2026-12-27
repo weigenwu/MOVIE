@@ -32,6 +32,17 @@ function harness(){
   const makeItem=id=>({id,file:new File([new Uint8Array([1,2,3])],`${id}.avi`,{lastModified:1}),ext:'avi',path:`${id}.avi`,identity:{name:`${id}.avi`,size:3,lastModified:1,sampleHash:'a'.repeat(64)},meta:{width:800,height:640,duration:3,fps:4,audio:false},crop:{x:80,y:100,w:480,h:400},start:.5,end:2.5,current:.5,aspect:'free',timeOverlay:{enabled:false,position:'top-right',widthPercent:40,color:'red'},timeRegion:null,autoTimeState:'idle',transparentAnnotations:true,scaleBar:{enabled:false,autoLength:true,length:50,unit:'µm',unitsPerPixel:null,referenceLength:50,referenceUnit:'µm',position:'bottom-right'},scaleReference:null,autoScaleState:'idle',workflow:{state:'ready'},view:{zoom:1,x:0,y:0}});
   return {api:context.api,$,events,storage,makeItem};
 }
+{
+  const h=harness(), item=h.makeItem('clarity');h.api.choose(item);
+  h.$('quality').value='enhance';h.$('quality').onchange();
+  assert.equal(item.exportSettings.quality,'enhance');
+  assert.equal(h.$('output-size').textContent,'1440 × 1200');
+  assert.equal(h.$('quality-note').hidden,false);
+  assert.equal(h.$('result-stage').hidden,false);
+  h.$('format').value='avi';h.$('format').onchange();
+  assert.equal(h.$('quality-note').hidden,true);
+  assert.equal(h.$('output-size').textContent,'480 × 400');
+}
 // Successful download advances after unlocking; playback/view changes aren't edits.
 {
   const h=harness(),a=h.makeItem('a'),b=h.makeItem('b');h.api.choose(a);h.api.add(b);
